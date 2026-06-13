@@ -1,6 +1,7 @@
 import argparse
 import queue
 
+import numpy as np
 import sounddevice as sd
 
 from .config import Config
@@ -25,7 +26,9 @@ def run(config: Config):
         mono = indata[:, 0]
         processed = chain.process(mono)
         try:
-            buffer.put_nowait(processed)
+            # Copy: processed may alias PortAudio's reused input buffer on
+            # passthrough paths; the queue must own its data across threads.
+            buffer.put_nowait(np.ascontiguousarray(processed))
         except queue.Full:
             pass  # output is behind; drop this block rather than block the audio thread
 
