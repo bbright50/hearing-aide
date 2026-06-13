@@ -1,11 +1,10 @@
 import argparse
-import queue
 
-import numpy as np
 import sounddevice as sd
 
 from .config import Config
 from .processing import ProcessingChain
+from .ringbuffer import RingBuffer
 
 
 def run(config: Config):
@@ -18,44 +17,35 @@ def run(config: Config):
     clocks.
     """
     chain = ProcessingChain(config)
-    buffer = queue.Queue(maxsize=64)
-    # Bluetooth output runs on a different clock than the mic and has high,
-    # jittery latency. Build a cushion of blocks before playback starts (and
-    # rebuild it after any underrun) so brief stalls produce one gap, not a
-    # continuous crackle. ~10 blocks ≈ 200 ms at 1024/48000.
-    prime_blocks = 10
+    # A sample-level ring buffer decouples the mic and output sizes/clocks. The
+    # output device (especially Bluetooth) may use a different block size and a
+    # slightly different clock than the mic; the buffer lets the output read
+    # exactly what it asks for, zero-padding on underrun and dropping the oldest
+    # samples on overflow. We also wait for a cushion before playback starts.
+    capacity = max(config.samplerate, config.blocksize * 16)  # ~1s of headroom
+    buffer = RingBuffer(capacity)
+    prime_samples = config.blocksize * 8  # ~170 ms cushion at 1024/48000
     primed = {"ready": False}
 
     # Note: callbacks deliberately do NOT print on xruns — stdout I/O inside a
     # real-time audio thread can itself cause the next xrun (a glitch cascade).
 
     def input_callback(indata, frames, time, status):
-        mono = indata[:, 0]
-        processed = chain.process(mono)
-        try:
-            # Copy: processed may alias PortAudio's reused input buffer on
-            # passthrough paths; the queue must own its data across threads.
-            buffer.put_nowait(np.ascontiguousarray(processed))
-        except queue.Full:
-            pass  # output is behind; drop this block rather than block the audio thread
+        # buffer.write copies into its own storage, so passing the (possibly
+        # reused) PortAudio input view is safe.
+        buffer.write(chain.process(indata[:, 0]))
 
     def output_callback(outdata, frames, time, status):
         if not primed["ready"]:
             # Wait until the cushion is built before consuming.
-            if buffer.qsize() < prime_blocks:
+            if buffer.available < prime_samples:
                 outdata.fill(0.0)
                 return
             primed["ready"] = True
-        try:
-            block = buffer.get_nowait()
-        except queue.Empty:
-            outdata.fill(0.0)        # underrun: play silence...
-            primed["ready"] = False  # ...and rebuild the cushion before resuming
-            return
-        n = min(len(block), frames)
-        outdata[:n] = block[:n, None]  # duplicate mono across all output channels
-        if n < frames:
-            outdata[n:].fill(0.0)
+        block, avail = buffer.read(frames)
+        outdata[:] = block[:, None]  # mono broadcast across all output channels
+        if avail == 0:
+            primed["ready"] = False  # fully starved: rebuild the cushion
 
     learn_blocks = max(1, int(config.learn_seconds * config.samplerate / config.blocksize))
 
