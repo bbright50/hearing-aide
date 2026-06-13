@@ -145,6 +145,13 @@ def _parse_args():
     parser.add_argument("--makeup", type=float, default=None,
                         help="compressor makeup gain in dB (default 6); the main "
                              "'make the speaker louder' knob. Try 9-12 for more boost")
+    parser.add_argument("--release", type=float, default=None,
+                        help="compressor release time in ms (default 150); HIGHER = "
+                             "less pumping in lulls, but slower to recover. Try 300-500")
+    parser.add_argument("--gate", type=float, default=None,
+                        help="compressor gate level in dB (default -45); higher "
+                             "(e.g. -40) stops boosting quiet lulls sooner (less "
+                             "pumping), but too high can clip soft speech")
     return parser.parse_args()
 
 
@@ -167,4 +174,8 @@ if __name__ == "__main__":
         config.gain = args.gain
     if args.makeup is not None:
         config.comp_makeup_db = args.makeup
+    if args.release is not None:
+        config.comp_release_ms = args.release
+    if args.gate is not None:
+        config.comp_gate_db = args.gate
     run(config)
