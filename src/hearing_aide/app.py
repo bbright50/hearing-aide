@@ -1,15 +1,20 @@
 import sounddevice as sd
 
 from .config import Config
+from .processing import ProcessingChain
 
 
-def run_passthrough(config: Config):
-    """Copy the input device straight to the output device, in real time."""
+def run(config: Config):
+    """Run the real-time clarity + noise-reduction loop with typed controls."""
+    chain = ProcessingChain(config)
 
     def callback(indata, outdata, frames, time, status):
         if status:
             print(status)
-        outdata[:] = indata
+        mono = indata[:, 0]
+        outdata[:, 0] = chain.process(mono)
+
+    learn_blocks = max(1, int(config.learn_seconds * config.samplerate / config.blocksize))
 
     with sd.Stream(
         samplerate=config.samplerate,
@@ -19,9 +24,33 @@ def run_passthrough(config: Config):
         device=(config.input_device, config.output_device),
         callback=callback,
     ):
-        print("Passthrough running. Press Enter to stop.")
-        input()
+        print(
+            "Running. Commands:\n"
+            "  n  learn noise (stay quiet ~1s)\n"
+            "  g  toggle gain\n"
+            "  e  toggle EQ\n"
+            "  r  toggle noise reduction\n"
+            "  q  quit"
+        )
+        while True:
+            cmd = input("> ").strip().lower()
+            if cmd == "q":
+                break
+            elif cmd == "n":
+                chain.start_learning(learn_blocks)
+                print(f"Learning noise for ~{config.learn_seconds}s — stay quiet...")
+            elif cmd == "g":
+                chain.gain_enabled = not chain.gain_enabled
+                print(f"gain_enabled = {chain.gain_enabled}")
+            elif cmd == "e":
+                chain.eq_enabled = not chain.eq_enabled
+                print(f"eq_enabled = {chain.eq_enabled}")
+            elif cmd == "r":
+                chain.nr_enabled = not chain.nr_enabled
+                print(f"nr_enabled = {chain.nr_enabled}")
+            else:
+                print("unknown command")
 
 
 if __name__ == "__main__":
-    run_passthrough(Config())
+    run(Config())
