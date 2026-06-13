@@ -135,6 +135,9 @@ def _parse_args():
                         help="noise-reduction smoothing over time, 0-1 (default "
                              "0.5); higher = less watery/robotic warble, slower to "
                              "react. Unrelated to the 'g' volume control.")
+    parser.add_argument("--gain", type=float, default=None,
+                        help="output volume multiplier (default 2.0). Try 3-4 for "
+                             "more boost; very high values may clip loud sounds")
     return parser.parse_args()
 
 
@@ -153,4 +156,6 @@ if __name__ == "__main__":
         config.spectral_floor = args.spectral_floor
     if args.smoothing is not None:
         config.gain_smoothing = args.smoothing
+    if args.gain is not None:
+        config.gain = args.gain
     run(config)
