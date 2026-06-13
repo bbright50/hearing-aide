@@ -41,6 +41,11 @@ class NoiseReducer:
         self._acc = []
         self.noise_mag = None
 
+    def reset(self):
+        """Clear any learned fingerprint and accumulated spectra."""
+        self._acc = []
+        self.noise_mag = None
+
     @property
     def ready(self) -> bool:
         return self.noise_mag is not None
@@ -86,8 +91,7 @@ class ProcessingChain:
 
     def start_learning(self, num_blocks: int):
         """Begin learning the noise floor over the next num_blocks blocks."""
-        self.reducer.noise_mag = None
-        self.reducer._acc = []
+        self.reducer.reset()
         self._learn_remaining = num_blocks
 
     def process(self, block: np.ndarray) -> np.ndarray:
