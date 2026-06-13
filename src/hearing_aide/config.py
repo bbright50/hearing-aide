@@ -22,3 +22,11 @@ class Config:
     spectral_floor: float = 0.1       # residual kept per bin (anti-musical-noise)
     gain_smoothing: float = 0.5       # temporal gain smoothing 0-1 (anti-flicker)
     learn_seconds: float = 1.0        # how long "learn noise" listens
+
+    # compressor / auto-volume (WDRC): boost quiet speech, tame loud peaks
+    comp_threshold_db: float = -30.0  # level above which loud sounds get compressed
+    comp_ratio: float = 3.0           # compression ratio above threshold
+    comp_makeup_db: float = 6.0       # overall boost ("make the speaker louder")
+    comp_attack_ms: float = 5.0       # how fast it clamps a loud onset
+    comp_release_ms: float = 150.0    # how fast it recovers afterward
+    comp_gate_db: float = -45.0       # below this, don't boost (avoids pumping noise)

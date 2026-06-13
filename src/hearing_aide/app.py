@@ -81,9 +81,10 @@ def run(config: Config):
         print(
             "Running. Commands:\n"
             "  n  learn noise (stay quiet ~1s)\n"
-            "  g  toggle gain\n"
+            "  g  toggle gain (master volume)\n"
             "  e  toggle EQ\n"
             "  r  toggle noise reduction\n"
+            "  c  toggle compressor (auto-volume)\n"
             "  q  quit"
         )
         try:
@@ -105,6 +106,9 @@ def run(config: Config):
                     print(f"nr_enabled = {chain.nr_enabled}")
                     if chain.nr_enabled and not chain.reducer.ready:
                         print("  (no noise profile yet — press n first)")
+                elif cmd == "c":
+                    chain.comp_enabled = not chain.comp_enabled
+                    print(f"comp_enabled = {chain.comp_enabled}")
                 else:
                     print("unknown command")
         except (EOFError, KeyboardInterrupt):
@@ -136,8 +140,11 @@ def _parse_args():
                              "0.5); higher = less watery/robotic warble, slower to "
                              "react. Unrelated to the 'g' volume control.")
     parser.add_argument("--gain", type=float, default=None,
-                        help="output volume multiplier (default 2.0). Try 3-4 for "
-                             "more boost; very high values may clip loud sounds")
+                        help="master output volume multiplier (default 2.0). Try "
+                             "3-4 for more; very high values may clip loud sounds")
+    parser.add_argument("--makeup", type=float, default=None,
+                        help="compressor makeup gain in dB (default 6); the main "
+                             "'make the speaker louder' knob. Try 9-12 for more boost")
     return parser.parse_args()
 
 
@@ -158,4 +165,6 @@ if __name__ == "__main__":
         config.gain_smoothing = args.smoothing
     if args.gain is not None:
         config.gain = args.gain
+    if args.makeup is not None:
+        config.comp_makeup_db = args.makeup
     run(config)

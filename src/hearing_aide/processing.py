@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 from scipy.signal import butter, sosfilt, sosfilt_zi, tf2sos
 
@@ -123,8 +125,52 @@ class NoiseReducer:
         return out.astype(np.float32)
 
 
+class Compressor:
+    """Block-rate dynamic-range compressor with makeup gain (WDRC-style).
+
+    Boosts quiet speech via makeup gain and reins in loud peaks above a
+    threshold, so a soft talker becomes more audible without clipping. A gate
+    leaves near-silence un-boosted (otherwise residual noise pumps up in pauses).
+    The gain is ramped within each block to avoid clicks at block boundaries.
+    """
+
+    def __init__(self, config):
+        self.threshold_db = config.comp_threshold_db
+        self.ratio = config.comp_ratio
+        self.makeup_db = config.comp_makeup_db
+        self.gate_db = config.comp_gate_db
+        block_dur = config.blocksize / config.samplerate
+        self._attack = math.exp(-block_dur / (config.comp_attack_ms / 1000.0))
+        self._release = math.exp(-block_dur / (config.comp_release_ms / 1000.0))
+        self._gain_db = 0.0
+        self._prev_lin = 1.0
+
+    def process(self, block: np.ndarray) -> np.ndarray:
+        rms = float(np.sqrt(np.mean(np.square(block)))) + 1e-9
+        level_db = 20.0 * math.log10(rms)
+        over = level_db - self.threshold_db
+        if over > 0:
+            # Above threshold: compress, then add makeup.
+            target_db = self.makeup_db - over * (1.0 - 1.0 / self.ratio)
+        elif level_db < self.gate_db:
+            # Near-silence: don't boost (keeps residual noise from pumping up).
+            target_db = 0.0
+        else:
+            # Quiet speech: full makeup boost.
+            target_db = self.makeup_db
+        # Attack (fast) when reducing gain on a loud onset; release (slow) when
+        # recovering. Smoothing the gain avoids audible pumping.
+        coeff = self._attack if target_db < self._gain_db else self._release
+        self._gain_db = coeff * self._gain_db + (1.0 - coeff) * target_db
+        cur_lin = float(10.0 ** (self._gain_db / 20.0))
+        # Ramp the gain across the block so it never jumps (which would click).
+        ramp = np.linspace(self._prev_lin, cur_lin, len(block), dtype=np.float32)
+        self._prev_lin = cur_lin
+        return np.clip(block * ramp, -1.0, 1.0).astype(np.float32)
+
+
 class ProcessingChain:
-    """The full effect chain: noise reduction -> EQ -> gain, with toggles."""
+    """The full chain: noise reduction -> EQ -> compressor -> gain, with toggles."""
 
     def __init__(self, config):
         self.gain = config.gain
@@ -141,6 +187,8 @@ class ProcessingChain:
         self.reducer = NoiseReducer(
             config.over_subtract, config.spectral_floor, config.gain_smoothing
         )
+        self.comp_enabled = True
+        self.compressor = Compressor(config)
         self._learn_remaining = 0
 
     def start_learning(self, num_blocks: int):
@@ -162,6 +210,8 @@ class ProcessingChain:
             out = self.reducer.process(out)
         if self.eq_enabled:
             out = self.eq.process(out)
+        if self.comp_enabled:
+            out = self.compressor.process(out)
         if self.gain_enabled:
             out = apply_gain(out, self.gain)
         return out

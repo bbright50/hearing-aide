@@ -111,6 +111,37 @@ def test_noise_reducer_overlap_add_reconstructs_with_zero_noise():
     assert np.allclose(outs[3], blocks[2], atol=1e-4)
 
 
+from hearing_aide.processing import Compressor
+
+
+def _run_compressor(sig, cfg):
+    comp = Compressor(cfg)
+    hop = cfg.blocksize
+    outs = [comp.process(sig[i:i + hop]) for i in range(0, len(sig) - len(sig) % hop, hop)]
+    return outs[-1]
+
+
+def test_compressor_boosts_quiet_more_than_loud():
+    cfg = Config()
+    quiet = (0.02 * _sine(1000, 48000, dur=0.3)).astype(np.float32)
+    loud = (0.5 * _sine(1000, 48000, dur=0.3)).astype(np.float32)
+
+    quiet_gain = _rms(_run_compressor(quiet, cfg)) / _rms(quiet[: cfg.blocksize])
+    loud_gain = _rms(_run_compressor(loud, cfg)) / _rms(loud[: cfg.blocksize])
+
+    # Compression reduces dynamic range: the quiet signal is amplified more than
+    # the loud one.
+    assert quiet_gain > loud_gain
+
+
+def test_compressor_output_never_clips_range():
+    cfg = Config()
+    loud = _sine(1000, 48000, dur=0.1).astype(np.float32)
+    out = _run_compressor(loud, cfg)
+    assert np.all(np.abs(out) <= 1.0)
+    assert out.dtype == np.float32
+
+
 from hearing_aide.processing import ProcessingChain
 
 
