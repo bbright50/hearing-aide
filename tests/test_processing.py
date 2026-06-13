@@ -28,3 +28,37 @@ def test_apply_gain_clips_to_unit_range():
     out = apply_gain(block, 2.0)
     assert np.all(out <= 1.0)
     assert np.allclose(out, 1.0)
+
+
+from hearing_aide.processing import SpeechEQ
+
+
+def _sine(freq, fs, dur=1.0):
+    t = np.arange(int(fs * dur)) / fs
+    return (0.5 * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+
+
+def _rms(x):
+    return float(np.sqrt(np.mean(np.square(x))))
+
+
+def test_speech_eq_preserves_shape_and_dtype():
+    eq = SpeechEQ(fs=48000)
+    block = _sine(1000, 48000, dur=0.1)
+    out = eq.process(block)
+    assert out.shape == block.shape
+    assert out.dtype == np.float32
+
+
+def test_speech_eq_attenuates_low_rumble():
+    eq = SpeechEQ(fs=48000, highpass_hz=100.0)
+    low = _sine(50, 48000)
+    out = eq.process(low)
+    assert _rms(out) < 0.5 * _rms(low)
+
+
+def test_speech_eq_boosts_presence_band():
+    eq = SpeechEQ(fs=48000, presence_hz=2500.0, presence_gain_db=6.0)
+    tone = _sine(2500, 48000)
+    out = eq.process(tone)
+    assert _rms(out) > _rms(tone)
