@@ -49,15 +49,17 @@ class NoiseReducer:
     zeroing bins, which suppresses "musical noise" warble.
     """
 
-    def __init__(self, over_subtract=1.5, spectral_floor=0.1):
+    def __init__(self, over_subtract=1.5, spectral_floor=0.1, gain_smoothing=0.5):
         self.over_subtract = over_subtract
         self.spectral_floor = spectral_floor
+        self.gain_smoothing = gain_smoothing
         self.noise_mag = None
         self._acc = []
         self._hop = None
         self._window = None
         self._in_prev = None    # previous input block, for 50%-overlap framing
         self._ola_tail = None   # carried output tail for overlap-add
+        self._gain_prev = None  # previous per-bin gain, for temporal smoothing
 
     def reset(self):
         """Clear the learned fingerprint and all streaming state."""
@@ -66,6 +68,7 @@ class NoiseReducer:
         self._hop = None
         self._in_prev = None
         self._ola_tail = None
+        self._gain_prev = None
 
     @property
     def ready(self) -> bool:
@@ -103,11 +106,18 @@ class NoiseReducer:
         hop = self._hop
         spec = np.fft.rfft(self._next_frame(block))
         mag = np.abs(spec)
-        phase = np.angle(spec)
-        # Subtract the noise estimate, but never below a small floor (anti-warble).
+        # Spectral subtraction expressed as a per-bin gain, floored so bins are
+        # never zeroed (zeroing is what creates "musical noise").
         clean = np.maximum(mag - self.over_subtract * self.noise_mag,
                            self.spectral_floor * self.noise_mag)
-        out_frame = np.fft.irfft(clean * np.exp(1j * phase), n=2 * hop)
+        gain = clean / (mag + 1e-12)
+        # Smooth each bin's gain over time so it doesn't flicker on/off between
+        # frames — that flicker is the watery, robotic artifact.
+        if self._gain_prev is None:
+            self._gain_prev = gain
+        gain = self.gain_smoothing * self._gain_prev + (1.0 - self.gain_smoothing) * gain
+        self._gain_prev = gain
+        out_frame = np.fft.irfft(spec * gain, n=2 * hop)  # real gain preserves phase
         out = out_frame[:hop] + self._ola_tail    # overlap-add with previous frame
         self._ola_tail = out_frame[hop:].astype(np.float32)
         return out.astype(np.float32)
@@ -128,7 +138,9 @@ class ProcessingChain:
             config.presence_gain_db,
             config.presence_q,
         )
-        self.reducer = NoiseReducer(config.over_subtract, config.spectral_floor)
+        self.reducer = NoiseReducer(
+            config.over_subtract, config.spectral_floor, config.gain_smoothing
+        )
         self._learn_remaining = 0
 
     def start_learning(self, num_blocks: int):

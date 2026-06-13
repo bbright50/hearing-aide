@@ -131,6 +131,10 @@ def _parse_args():
     parser.add_argument("--spectral-floor", type=float, default=None,
                         help="residual kept per frequency, 0-1 (default 0.1); "
                              "higher = less musical-noise warble, more residual hiss")
+    parser.add_argument("--smoothing", type=float, default=None,
+                        help="noise-reduction smoothing over time, 0-1 (default "
+                             "0.5); higher = less watery/robotic warble, slower to "
+                             "react. Unrelated to the 'g' volume control.")
     return parser.parse_args()
 
 
@@ -147,4 +151,6 @@ if __name__ == "__main__":
         config.over_subtract = args.over_subtract
     if args.spectral_floor is not None:
         config.spectral_floor = args.spectral_floor
+    if args.smoothing is not None:
+        config.gain_smoothing = args.smoothing
     run(config)
