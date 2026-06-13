@@ -31,3 +31,36 @@ class SpeechEQ:
     def process(self, block: np.ndarray) -> np.ndarray:
         out, self.zi = sosfilt(self.sos, block, zi=self.zi)
         return out.astype(np.float32)
+
+
+class NoiseReducer:
+    """Spectral subtraction: learn the room's noise spectrum, then subtract it."""
+
+    def __init__(self, over_subtract=1.5):
+        self.over_subtract = over_subtract
+        self._acc = []
+        self.noise_mag = None
+
+    @property
+    def ready(self) -> bool:
+        return self.noise_mag is not None
+
+    def learn(self, block: np.ndarray):
+        """Accumulate the magnitude spectrum of a quiet (noise-only) block."""
+        self._acc.append(np.abs(np.fft.rfft(block)))
+
+    def finalize(self):
+        """Average the accumulated spectra into the noise fingerprint."""
+        if self._acc:
+            self.noise_mag = np.mean(self._acc, axis=0)
+            self._acc = []
+
+    def process(self, block: np.ndarray) -> np.ndarray:
+        if not self.ready:
+            return block
+        spec = np.fft.rfft(block)
+        mag = np.abs(spec)
+        phase = np.angle(spec)
+        clean = np.maximum(mag - self.over_subtract * self.noise_mag, 0.0)
+        out = np.fft.irfft(clean * np.exp(1j * phase), n=len(block))
+        return out.astype(np.float32)

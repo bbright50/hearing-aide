@@ -62,3 +62,27 @@ def test_speech_eq_boosts_presence_band():
     tone = _sine(2500, 48000)
     out = eq.process(tone)
     assert _rms(out) > _rms(tone)
+
+
+from hearing_aide.processing import NoiseReducer
+
+
+def test_noise_reducer_passes_through_until_ready():
+    nr = NoiseReducer()
+    block = _sine(1000, 48000, dur=0.02)
+    assert not nr.ready
+    assert np.allclose(nr.process(block), block)
+
+
+def test_noise_reducer_reduces_learned_noise():
+    rng = np.random.default_rng(0)
+    nr = NoiseReducer(over_subtract=1.5)
+    for _ in range(10):
+        nr.learn((0.1 * rng.standard_normal(1024)).astype(np.float32))
+    nr.finalize()
+    assert nr.ready
+
+    noise = (0.1 * rng.standard_normal(1024)).astype(np.float32)
+    out = nr.process(noise)
+    assert out.shape == noise.shape
+    assert _rms(out) < _rms(noise)
