@@ -95,6 +95,22 @@ def test_noise_reducer_reduces_learned_noise():
     assert _rms(out) < _rms(noise)
 
 
+def test_noise_reducer_overlap_add_reconstructs_with_zero_noise():
+    hop = 256
+    nr = NoiseReducer(over_subtract=1.5, spectral_floor=0.1)
+    for _ in range(4):
+        nr.learn(np.zeros(hop, dtype=np.float32))
+    nr.finalize()
+
+    sig = _sine(1000, 48000, dur=0.2)
+    blocks = [sig[i:i + hop] for i in range(0, len(sig) - len(sig) % hop, hop)]
+    outs = [nr.process(b) for b in blocks]
+
+    # With a zero noise profile, windowed overlap-add reconstructs the input
+    # with a one-block latency: output block k equals input block k-1.
+    assert np.allclose(outs[3], blocks[2], atol=1e-4)
+
+
 from hearing_aide.processing import ProcessingChain
 
 

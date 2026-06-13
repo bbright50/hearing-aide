@@ -125,6 +125,12 @@ def _parse_args():
                         help="samples per block; larger = more stable but more "
                              "latency (default: Config value, 1024). Try 2048/4096 "
                              "if Bluetooth crackles")
+    parser.add_argument("--over-subtract", type=float, default=None,
+                        help="noise subtraction strength (default 1.5); lower = "
+                             "gentler with fewer artifacts")
+    parser.add_argument("--spectral-floor", type=float, default=None,
+                        help="residual kept per frequency, 0-1 (default 0.1); "
+                             "higher = less musical-noise warble, more residual hiss")
     return parser.parse_args()
 
 
@@ -137,4 +143,8 @@ if __name__ == "__main__":
         config.samplerate = args.samplerate
     if args.blocksize is not None:
         config.blocksize = args.blocksize
+    if args.over_subtract is not None:
+        config.over_subtract = args.over_subtract
+    if args.spectral_floor is not None:
+        config.spectral_floor = args.spectral_floor
     run(config)

@@ -33,41 +33,83 @@ class SpeechEQ:
         return out.astype(np.float32)
 
 
-class NoiseReducer:
-    """Spectral subtraction: learn the room's noise spectrum, then subtract it."""
+def _periodic_hann(n: int) -> np.ndarray:
+    """Periodic Hann window of length n (sums to 1.0 under 50%-overlap add)."""
+    k = np.arange(n)
+    return (0.5 - 0.5 * np.cos(2 * np.pi * k / n)).astype(np.float32)
 
-    def __init__(self, over_subtract=1.5):
+
+class NoiseReducer:
+    """Windowed overlap-add spectral subtraction.
+
+    Learns the room's average noise spectrum, then subtracts it from each frame.
+    Frames span two input blocks with 50% overlap and a Hann window, so the
+    inverse transform blends smoothly into its neighbours instead of clicking at
+    every block boundary. A spectral floor keeps a small residual instead of
+    zeroing bins, which suppresses "musical noise" warble.
+    """
+
+    def __init__(self, over_subtract=1.5, spectral_floor=0.1):
         self.over_subtract = over_subtract
-        self._acc = []
+        self.spectral_floor = spectral_floor
         self.noise_mag = None
+        self._acc = []
+        self._hop = None
+        self._window = None
+        self._in_prev = None    # previous input block, for 50%-overlap framing
+        self._ola_tail = None   # carried output tail for overlap-add
 
     def reset(self):
-        """Clear any learned fingerprint and accumulated spectra."""
-        self._acc = []
+        """Clear the learned fingerprint and all streaming state."""
         self.noise_mag = None
+        self._acc = []
+        self._hop = None
+        self._in_prev = None
+        self._ola_tail = None
 
     @property
     def ready(self) -> bool:
         return self.noise_mag is not None
 
+    def _ensure_framing(self, hop: int):
+        if self._hop != hop:
+            self._hop = hop
+            self._window = _periodic_hann(2 * hop)
+            self._in_prev = np.zeros(hop, dtype=np.float32)
+            self._ola_tail = np.zeros(hop, dtype=np.float32)
+
+    def _next_frame(self, block: np.ndarray) -> np.ndarray:
+        """Window a 2*hop frame made from the previous and current blocks."""
+        frame = np.concatenate([self._in_prev, block]) * self._window
+        self._in_prev = np.array(block, dtype=np.float32)  # copy: block may be a view
+        return frame
+
     def learn(self, block: np.ndarray):
-        """Accumulate the magnitude spectrum of a quiet (noise-only) block."""
-        self._acc.append(np.abs(np.fft.rfft(block)))
+        """Accumulate the magnitude spectrum of a quiet (noise-only) frame."""
+        self._ensure_framing(len(block))
+        self._acc.append(np.abs(np.fft.rfft(self._next_frame(block))))
 
     def finalize(self):
         """Average the accumulated spectra into the noise fingerprint."""
         if self._acc:
             self.noise_mag = np.mean(self._acc, axis=0)
             self._acc = []
+            self._ola_tail = np.zeros(self._hop, dtype=np.float32)
 
     def process(self, block: np.ndarray) -> np.ndarray:
         if not self.ready:
             return block
-        spec = np.fft.rfft(block)
+        self._ensure_framing(len(block))
+        hop = self._hop
+        spec = np.fft.rfft(self._next_frame(block))
         mag = np.abs(spec)
         phase = np.angle(spec)
-        clean = np.maximum(mag - self.over_subtract * self.noise_mag, 0.0)
-        out = np.fft.irfft(clean * np.exp(1j * phase), n=len(block))
+        # Subtract the noise estimate, but never below a small floor (anti-warble).
+        clean = np.maximum(mag - self.over_subtract * self.noise_mag,
+                           self.spectral_floor * self.noise_mag)
+        out_frame = np.fft.irfft(clean * np.exp(1j * phase), n=2 * hop)
+        out = out_frame[:hop] + self._ola_tail    # overlap-add with previous frame
+        self._ola_tail = out_frame[hop:].astype(np.float32)
         return out.astype(np.float32)
 
 
@@ -86,7 +128,7 @@ class ProcessingChain:
             config.presence_gain_db,
             config.presence_q,
         )
-        self.reducer = NoiseReducer(config.over_subtract)
+        self.reducer = NoiseReducer(config.over_subtract, config.spectral_floor)
         self._learn_remaining = 0
 
     def start_learning(self, num_blocks: int):
