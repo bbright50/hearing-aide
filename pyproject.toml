@@ -1,0 +1,16 @@
+[project]
+name = "hearing-aide"
+version = "0.1.0"
+description = "Personal real-time speech-clarity / noise-reduction tool"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "sounddevice"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
