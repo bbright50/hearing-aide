@@ -41,12 +41,20 @@ def run(config: Config):
             outdata.fill(0.0)  # underrun: brief silence instead of a glitch
             return
         n = min(len(block), frames)
-        outdata[:n, 0] = block[:n]
-        outdata[:n, 1] = block[:n]  # duplicate mono to both ears
+        outdata[:n] = block[:n, None]  # duplicate mono across all output channels
         if n < frames:
             outdata[n:].fill(0.0)
 
     learn_blocks = max(1, int(config.learn_seconds * config.samplerate / config.blocksize))
+
+    in_info = sd.query_devices(config.input_device, "input")
+    out_info = sd.query_devices(config.output_device, "output")
+    # Use as many output channels as the device offers, up to stereo. Bluetooth
+    # earbuds expose two profiles: high-quality stereo (2 out) and a low-quality
+    # "phone call" profile (often 1 out) — this adapts to whichever you pick.
+    out_channels = min(2, out_info["max_output_channels"])
+    print(f"Input:  {in_info['name']}")
+    print(f"Output: {out_info['name']} ({out_channels} ch)")
 
     input_stream = sd.InputStream(
         samplerate=config.samplerate,
@@ -60,15 +68,10 @@ def run(config: Config):
         samplerate=config.samplerate,
         blocksize=config.blocksize,
         dtype="float32",
-        channels=2,
+        channels=out_channels,
         device=config.output_device,
         callback=output_callback,
     )
-
-    in_name = sd.query_devices(config.input_device, "input")["name"]
-    out_name = sd.query_devices(config.output_device, "output")["name"]
-    print(f"Input:  {in_name}")
-    print(f"Output: {out_name}")
 
     with input_stream, output_stream:
         print(
