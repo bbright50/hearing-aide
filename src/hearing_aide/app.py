@@ -1,3 +1,6 @@
+import argparse
+import queue
+
 import sounddevice as sd
 
 from .config import Config
@@ -5,27 +8,66 @@ from .processing import ProcessingChain
 
 
 def run(config: Config):
-    """Run the real-time clarity + noise-reduction loop with typed controls."""
-    chain = ProcessingChain(config)
+    """Real-time clarity + noise reduction using separate input/output streams.
 
-    def callback(indata, outdata, frames, time, status):
+    A single duplex stream can't span two devices on macOS, so input (mic) and
+    output (e.g. Bluetooth earbuds) are separate streams. The input callback
+    processes each block and enqueues it; the output callback dequeues and plays
+    it. A small bounded queue carries blocks between the two independent device
+    clocks.
+    """
+    chain = ProcessingChain(config)
+    buffer = queue.Queue(maxsize=32)
+
+    def input_callback(indata, frames, time, status):
         if status:
             print(status)
-        # Mono only: we read/write channel 0. When the ReSpeaker (multi-channel)
-        # arrives, this is where channel selection / beamforming will change.
         mono = indata[:, 0]
-        outdata[:, 0] = chain.process(mono)
+        processed = chain.process(mono)
+        try:
+            buffer.put_nowait(processed)
+        except queue.Full:
+            pass  # output is behind; drop this block rather than block the audio thread
+
+    def output_callback(outdata, frames, time, status):
+        if status:
+            print(status)
+        try:
+            block = buffer.get_nowait()
+        except queue.Empty:
+            outdata.fill(0.0)  # underrun: brief silence instead of a glitch
+            return
+        n = min(len(block), frames)
+        outdata[:n, 0] = block[:n]
+        outdata[:n, 1] = block[:n]  # duplicate mono to both ears
+        if n < frames:
+            outdata[n:].fill(0.0)
 
     learn_blocks = max(1, int(config.learn_seconds * config.samplerate / config.blocksize))
 
-    with sd.Stream(
+    input_stream = sd.InputStream(
         samplerate=config.samplerate,
         blocksize=config.blocksize,
         dtype="float32",
         channels=config.channels,
-        device=(config.input_device, config.output_device),
-        callback=callback,
-    ):
+        device=config.input_device,
+        callback=input_callback,
+    )
+    output_stream = sd.OutputStream(
+        samplerate=config.samplerate,
+        blocksize=config.blocksize,
+        dtype="float32",
+        channels=2,
+        device=config.output_device,
+        callback=output_callback,
+    )
+
+    in_name = sd.query_devices(config.input_device, "input")["name"]
+    out_name = sd.query_devices(config.output_device, "output")["name"]
+    print(f"Input:  {in_name}")
+    print(f"Output: {out_name}")
+
+    with input_stream, output_stream:
         print(
             "Running. Commands:\n"
             "  n  learn noise (stay quiet ~1s)\n"
@@ -56,8 +98,27 @@ def run(config: Config):
                 else:
                     print("unknown command")
         except (EOFError, KeyboardInterrupt):
-            print()  # newline so the shell prompt starts cleanly
+            print()
+
+
+def _parse_args():
+    parser = argparse.ArgumentParser(
+        description="Real-time speech clarity / noise reduction"
+    )
+    parser.add_argument("--input", type=int, default=None,
+                        help="input device index (default: system default mic)")
+    parser.add_argument("--output", type=int, default=None,
+                        help="output device index (default: system default output)")
+    parser.add_argument("--samplerate", type=int, default=None,
+                        help="sample rate in Hz (default: Config value)")
+    return parser.parse_args()
 
 
 if __name__ == "__main__":
-    run(Config())
+    args = _parse_args()
+    config = Config()
+    config.input_device = args.input
+    config.output_device = args.output
+    if args.samplerate is not None:
+        config.samplerate = args.samplerate
+    run(config)
