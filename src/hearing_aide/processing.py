@@ -64,3 +64,46 @@ class NoiseReducer:
         clean = np.maximum(mag - self.over_subtract * self.noise_mag, 0.0)
         out = np.fft.irfft(clean * np.exp(1j * phase), n=len(block))
         return out.astype(np.float32)
+
+
+class ProcessingChain:
+    """The full effect chain: noise reduction -> EQ -> gain, with toggles."""
+
+    def __init__(self, config):
+        self.gain = config.gain
+        self.gain_enabled = True
+        self.eq_enabled = True
+        self.nr_enabled = False
+        self.eq = SpeechEQ(
+            config.samplerate,
+            config.highpass_hz,
+            config.presence_hz,
+            config.presence_gain_db,
+            config.presence_q,
+        )
+        self.reducer = NoiseReducer(config.over_subtract)
+        self._learn_remaining = 0
+
+    def start_learning(self, num_blocks: int):
+        """Begin learning the noise floor over the next num_blocks blocks."""
+        self.reducer.noise_mag = None
+        self.reducer._acc = []
+        self._learn_remaining = num_blocks
+
+    def process(self, block: np.ndarray) -> np.ndarray:
+        if self._learn_remaining > 0:
+            self.reducer.learn(block)
+            self._learn_remaining -= 1
+            if self._learn_remaining == 0:
+                self.reducer.finalize()
+                self.nr_enabled = True
+            return block
+
+        out = block
+        if self.nr_enabled and self.reducer.ready:
+            out = self.reducer.process(out)
+        if self.eq_enabled:
+            out = self.eq.process(out)
+        if self.gain_enabled:
+            out = apply_gain(out, self.gain)
+        return out

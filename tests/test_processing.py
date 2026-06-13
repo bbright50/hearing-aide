@@ -86,3 +86,26 @@ def test_noise_reducer_reduces_learned_noise():
     out = nr.process(noise)
     assert out.shape == noise.shape
     assert _rms(out) < _rms(noise)
+
+
+from hearing_aide.processing import ProcessingChain
+
+
+def test_chain_preserves_block_shape():
+    chain = ProcessingChain(Config())
+    block = _sine(1000, 48000, dur=0.02)
+    out = chain.process(block)
+    assert out.shape == block.shape
+    assert out.dtype == np.float32
+
+
+def test_chain_learning_countdown_enables_noise_reduction():
+    chain = ProcessingChain(Config())
+    block = (0.1 * np.random.default_rng(1).standard_normal(1024)).astype(np.float32)
+
+    chain.start_learning(3)
+    for _ in range(3):
+        chain.process(block)
+
+    assert chain.reducer.ready
+    assert chain.nr_enabled
