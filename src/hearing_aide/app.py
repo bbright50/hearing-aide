@@ -18,11 +18,18 @@ def run(config: Config):
     clocks.
     """
     chain = ProcessingChain(config)
-    buffer = queue.Queue(maxsize=32)
+    buffer = queue.Queue(maxsize=64)
+    # Bluetooth output runs on a different clock than the mic and has high,
+    # jittery latency. Build a cushion of blocks before playback starts (and
+    # rebuild it after any underrun) so brief stalls produce one gap, not a
+    # continuous crackle. ~10 blocks ≈ 200 ms at 1024/48000.
+    prime_blocks = 10
+    primed = {"ready": False}
+
+    # Note: callbacks deliberately do NOT print on xruns — stdout I/O inside a
+    # real-time audio thread can itself cause the next xrun (a glitch cascade).
 
     def input_callback(indata, frames, time, status):
-        if status:
-            print(status)
         mono = indata[:, 0]
         processed = chain.process(mono)
         try:
@@ -33,12 +40,17 @@ def run(config: Config):
             pass  # output is behind; drop this block rather than block the audio thread
 
     def output_callback(outdata, frames, time, status):
-        if status:
-            print(status)
+        if not primed["ready"]:
+            # Wait until the cushion is built before consuming.
+            if buffer.qsize() < prime_blocks:
+                outdata.fill(0.0)
+                return
+            primed["ready"] = True
         try:
             block = buffer.get_nowait()
         except queue.Empty:
-            outdata.fill(0.0)  # underrun: brief silence instead of a glitch
+            outdata.fill(0.0)        # underrun: play silence...
+            primed["ready"] = False  # ...and rebuild the cushion before resuming
             return
         n = min(len(block), frames)
         outdata[:n] = block[:n, None]  # duplicate mono across all output channels
@@ -62,6 +74,7 @@ def run(config: Config):
         dtype="float32",
         channels=config.channels,
         device=config.input_device,
+        latency="high",  # let the driver use generous buffers (Bluetooth-friendly)
         callback=input_callback,
     )
     output_stream = sd.OutputStream(
@@ -70,6 +83,7 @@ def run(config: Config):
         dtype="float32",
         channels=out_channels,
         device=config.output_device,
+        latency="high",  # let the driver use generous buffers (Bluetooth-friendly)
         callback=output_callback,
     )
 
@@ -117,6 +131,10 @@ def _parse_args():
                         help="output device index (default: system default output)")
     parser.add_argument("--samplerate", type=int, default=None,
                         help="sample rate in Hz (default: Config value)")
+    parser.add_argument("--blocksize", type=int, default=None,
+                        help="samples per block; larger = more stable but more "
+                             "latency (default: Config value, 1024). Try 2048/4096 "
+                             "if Bluetooth crackles")
     return parser.parse_args()
 
 
@@ -127,4 +145,6 @@ if __name__ == "__main__":
     config.output_device = args.output
     if args.samplerate is not None:
         config.samplerate = args.samplerate
+    if args.blocksize is not None:
+        config.blocksize = args.blocksize
     run(config)
