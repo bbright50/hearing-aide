@@ -18,7 +18,8 @@ class Config:
     presence_q: float = 0.7
 
     # noise reduction
-    over_subtract: float = 1.5        # how aggressively to subtract noise
+    over_subtract: float = 1.0        # how aggressively to subtract noise (gentler
+                                      # = preserves the voice better at low SNR)
     spectral_floor: float = 0.1       # residual kept per bin (anti-musical-noise)
     gain_smoothing: float = 0.5       # temporal gain smoothing 0-1 (anti-flicker)
     learn_seconds: float = 1.0        # how long "learn noise" listens
