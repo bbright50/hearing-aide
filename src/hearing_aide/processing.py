@@ -95,9 +95,14 @@ class NoiseReducer:
         self._acc.append(np.abs(np.fft.rfft(self._next_frame(block))))
 
     def finalize(self):
-        """Average the accumulated spectra into the noise fingerprint."""
+        """Build the noise fingerprint from the accumulated spectra.
+
+        Uses the per-bin median rather than the mean so a stray sound during the
+        learning window (a word, a cough) doesn't poison the profile and cause
+        the speaker's voice to be over-subtracted.
+        """
         if self._acc:
-            self.noise_mag = np.mean(self._acc, axis=0)
+            self.noise_mag = np.median(self._acc, axis=0)
             self._acc = []
             self._ola_tail = np.zeros(self._hop, dtype=np.float32)
 

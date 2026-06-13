@@ -1,4 +1,5 @@
 import argparse
+import time
 
 import sounddevice as sd
 
@@ -94,7 +95,9 @@ def run(config: Config):
                     break
                 elif cmd == "n":
                     chain.start_learning(learn_blocks)
-                    print(f"Learning noise for ~{config.learn_seconds}s — stay quiet...")
+                    print(f"Learning noise — stay SILENT for ~{config.learn_seconds}s...")
+                    time.sleep(config.learn_seconds + 0.2)
+                    print("✓ noise profile captured")
                 elif cmd == "g":
                     chain.gain_enabled = not chain.gain_enabled
                     print(f"gain_enabled = {chain.gain_enabled}")
