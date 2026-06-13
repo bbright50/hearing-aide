@@ -30,6 +30,13 @@ def test_apply_gain_clips_to_unit_range():
     assert np.allclose(out, 1.0)
 
 
+def test_apply_gain_clips_negative_overshoot():
+    block = np.full(8, -0.8, dtype=np.float32)
+    out = apply_gain(block, 2.0)
+    assert np.all(out >= -1.0)
+    assert np.allclose(out, -1.0)
+
+
 from hearing_aide.processing import SpeechEQ
 
 
@@ -109,3 +116,18 @@ def test_chain_learning_countdown_enables_noise_reduction():
 
     assert chain.reducer.ready
     assert chain.nr_enabled
+
+
+def test_chain_gain_toggle_bypasses_gain_stage():
+    block = _sine(1000, 48000, dur=0.05)
+
+    chain_on = ProcessingChain(Config())
+    out_gain_on = chain_on.process(block)
+
+    chain_off = ProcessingChain(Config())
+    chain_off.gain_enabled = False
+    out_gain_off = chain_off.process(block)
+
+    # Same EQ, but the gain stage multiplies by Config().gain (2.0) when enabled,
+    # so the gain-on output must have larger magnitude than the gain-off output.
+    assert _rms(out_gain_on) > _rms(out_gain_off)

@@ -11,6 +11,8 @@ def run(config: Config):
     def callback(indata, outdata, frames, time, status):
         if status:
             print(status)
+        # Mono only: we read/write channel 0. When the ReSpeaker (multi-channel)
+        # arrives, this is where channel selection / beamforming will change.
         mono = indata[:, 0]
         outdata[:, 0] = chain.process(mono)
 
